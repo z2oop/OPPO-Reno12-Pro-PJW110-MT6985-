@@ -1,0 +1,135 @@
+name: Build GKI (OPPO Reno12 Pro / MT6985 / 5.15)
+
+# 目标设备：OPPO Reno12 Pro 中国版 PJW110（天玑 9200+ / MT6985，Android 13 / 5.15）
+# 产物：GKI Image + AnyKernel3 刷机包（保留原厂 vendor_boot / vendor_dlkm 模块）
+#
+# 说明：
+# - 源码来自 oppo-source 官方仓库（内核主体 + vendor 模块两个仓库）
+# - 使用 gki_defconfig，AOSP Clang r450784e（与 OPPO build.config.constants 一致）
+# - 首次运行约 40-90 分钟；未在真机验证，刷机前务必备份 boot 分区
+
+on:
+  workflow_dispatch:
+    inputs:
+      ksu:
+        description: "KernelSU 集成（bakasu 为实验性，默认不集成）"
+        required: true
+        type: choice
+        default: none
+        options:
+          - none
+          - bakasu
+      lto:
+        description: "LTO 模式（thin 推荐；full 内存占用高，16GB runner 可能 OOM）"
+        required: true
+        type: choice
+        default: thin
+        options:
+          - thin
+          - full
+      keep_debug:
+        description: "保留 gki_defconfig 的 KASAN/KFENCE/UBSAN 调试项（日常使用请勿开启）"
+        required: true
+        type: boolean
+        default: false
+      kernel_suffix:
+        description: "内核本地版本后缀（可留空，例如 Reno12Pro，不要带空格）"
+        required: false
+        type: string
+        default: ""
+      make_release:
+        description: "构建完成后创建 GitHub Release"
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: gki-mt6985-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  TZ: Asia/Shanghai
+  KERNEL_REPO: https://github.com/oppo-source/android_kernel_oppo_mt6985.git
+  KERNEL_BRANCH: oppo/mt6985_b_16.0.0_reno12_pro
+  KERNEL_COMMIT: bd56ea5e71b3cbf983f38a444e252a9c6f449e4a
+  VENDOR_REPO: https://github.com/oppo-source/android_kernel_modules_oppo_mt6985.git
+  VENDOR_BRANCH: oppo/mt6985_b_16.0.0_reno12_pro
+  VENDOR_COMMIT: e3d77f5975b1ef1e52df67730d4eb8f5c0b41c3a
+  AK3_REPO: https://github.com/WildKernels/AnyKernel3.git
+  AK3_BRANCH: gki-2.0
+  LTO_MODE: ${{ inputs.lto }}
+  KSU_VARIANT: ${{ inputs.ksu }}
+  KEEP_DEBUG: ${{ inputs.keep_debug && '1' || '0' }}
+  KERNEL_SUFFIX: ${{ inputs.kernel_suffix }}
+
+jobs:
+  build:
+    name: build-gki-image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+
+    steps:
+      - name: 检出构建脚本
+        uses: actions/checkout@v7
+
+      - name: 环境检查与磁盘清理
+        run: |
+          set -euo pipefail
+          echo "CPU 核数: $(nproc)"
+          free -h
+          df -h /
+          # 官方 runner 预装了大量与内核编译无关的 SDK，清掉可释放约 20GB
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h /
+
+      - name: 安装编译依赖
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            bc bison flex libssl-dev libelf-dev libdw-dev \
+            zip unzip curl wget xz-utils lz4 zstd cpio rsync file \
+            python3 python-is-python3 perl git ca-certificates \
+            dwarves kmod
+          # 兜底工具链；AOSP Clang 下载失败时才会用到
+          sudo apt-get install -y --no-install-recommends clang-14 lld-14 llvm-14 || true
+
+      - name: 拉取 OPPO 源码（内核 + vendor 模块）
+        run: bash scripts/fetch-source.sh
+
+      - name: 获取 Clang 工具链
+        run: bash scripts/fetch-toolchain.sh
+
+      - name: 编译 GKI Image
+        run: bash scripts/build-kernel.sh
+
+      - name: 打包 AnyKernel3
+        run: bash scripts/package-ak3.sh
+
+      - name: 展示构建结果
+        run: |
+          set -euo pipefail
+          ls -lh artifacts/
+          cat artifacts/build-info.txt
+
+      - name: 上传构建产物
+        uses: actions/upload-artifact@v7
+        with:
+          name: gki-mt6985-${{ github.run_number }}-${{ inputs.ksu }}
+          path: artifacts/*
+          if-no-files-found: error
+
+      - name: 创建 GitHub Release
+        if: ${{ inputs.make_release }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="gki-mt6985-${GITHUB_RUN_NUMBER}-$(date +%Y%m%d-%H%M)"
+          gh release create "$TAG" artifacts/*.zip artifacts/*.sha256 \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "GKI 5.15 MT6985 ${TAG}" \
+            --notes-file artifacts/release-notes.md

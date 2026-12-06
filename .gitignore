@@ -1,0 +1,23 @@
+# 构建产物与外部源码
+/kernel/
+/vendor/
+AnyKernel3/
+out/
+toolchain/
+artifacts/
+.build/
+.vendor-clone/
+.kernel_dir
+.vendor_dir
+.clang_bin
+.broken_symlinks
+
+# 压缩包 / 临时文件
+*.zip
+*.tar.gz
+*.log
+*.tmp
+
+# 系统
+.DS_Store
+Thumbs.db

@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# 发布向配置覆盖（会被 scripts/build-kernel.sh 复制并追加 LTO/KSU 项）
+#
+# 说明：arch/arm64/configs/gki_defconfig 是 AOSP 的调试/开发基线，
+# 默认开启 KASAN/KFENCE/UBSAN/PAGE_OWNER 等，直接量产会明显拖慢系统。
+# 这里关闭这些“仅调试”选项；LTO 由工作流输入决定，默认 Thin LTO。
+# 如需保留官方调试项，工作流输入 keep_debug=true。
+
+# 4K 页（GKI arm64 默认；与 Reno12 Pro 原厂一致）
+CONFIG_ARM64_4K_PAGES=y
+
+# 调试项关闭（性能/内存）
+# CONFIG_KASAN is not set
+# CONFIG_KFENCE is not set
+# CONFIG_UBSAN is not set
+# CONFIG_PAGE_OWNER is not set
+# CONFIG_DEBUG_MEMORY_INIT is not set
+
+# 保持与官方 GKI 一致的模块 ABI 校验相关选项（不要改）
+CONFIG_MODVERSIONS=y
+CONFIG_MODULE_SIG=y
+CONFIG_MODULE_SIG_PROTECT=y

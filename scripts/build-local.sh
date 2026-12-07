@@ -5,7 +5,8 @@
 # 用法：
 #   bash scripts/build-local.sh
 #   SOURCE_DIR=/path/to/kernel bash scripts/build-local.sh
-#   LTO_MODE=full KSU_VARIANT=bakasu bash scripts/build-local.sh
+#   DEFCONFIG_MODE=mtk LTO_MODE=thin KSU_VARIANT=bakasu bash scripts/build-local.sh
+#   DEFCONFIG_MODE=gki bash scripts/build-local.sh   # 纯 AOSP GKI，仅对比/排错
 #
 # 依赖：bash、git、curl、tar、bc、bison、flex、libssl-dev、libelf-dev、
 #       dwarves(pahole)、zip、python3、make、gcc；内存建议 >= 16 GiB，磁盘 >= 30 GiB。

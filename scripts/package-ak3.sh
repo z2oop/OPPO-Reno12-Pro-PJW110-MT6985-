@@ -8,6 +8,7 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
 : "${KSU_VARIANT:=none}"
 : "${LTO_MODE:=thin}"
 : "${KEEP_DEBUG:=0}"
+: "${DEFCONFIG_MODE:=mtk}"
 
 IMAGE="${ARTIFACTS_DIR}/Image"
 [ -s "${IMAGE}" ] || die "找不到 ${IMAGE}，请先运行 scripts/build-kernel.sh"
@@ -22,7 +23,7 @@ fi
 
 SAFE_KREL="$(printf '%s' "${KREL}" | tr -c 'A-Za-z0-9._-' '_')"
 STAMP="$(date +%Y%m%d-%H%M)"
-ZIP_NAME="AnyKernel3_MT6985_${SAFE_KREL}_${KSU_VARIANT}_${STAMP}.zip"
+ZIP_NAME="AnyKernel3_MT6985_${SAFE_KREL}_${DEFCONFIG_MODE}_${KSU_VARIANT}_${STAMP}.zip"
 
 AK3_DIR="${WORKSPACE}/AnyKernel3"
 log "克隆 AnyKernel3（${AK3_REPO} @ ${AK3_BRANCH}）"
@@ -61,6 +62,8 @@ kernel_release=${KREL}
 kernel_source=oppo-source/android_kernel_oppo_mt6985@${KERNEL_BRANCH}
 kernel_commit=$(git -C "${KERNEL_DIR}" rev-parse HEAD 2>/dev/null || echo unknown)
 vendor_source=oppo-source/android_kernel_modules_oppo_mt6985@${VENDOR_BRANCH}
+defconfig_mode=${DEFCONFIG_MODE}
+branch_tag=${KERNEL_BRANCH_TAG:-android13-5.15}
 lto=${LTO_MODE}
 keep_debug=${KEEP_DEBUG}
 ksu=${KSU_VARIANT}
@@ -73,7 +76,7 @@ cat >"${ARTIFACTS_DIR}/release-notes.md" <<EOF
 
 - 内核版本：\`${KREL}\`
 - 源码：\`${KERNEL_BRANCH}\` @ \`$(git -C "${KERNEL_DIR}" rev-parse --short HEAD 2>/dev/null || echo unknown)\`
-- LTO：${LTO_MODE}；调试项：$([ "${KEEP_DEBUG}" = "1" ] && echo 保留 || echo 关闭)
+- LTO：${LTO_MODE}；配置：${DEFCONFIG_MODE}；调试项：$([ "${KEEP_DEBUG}" = "1" ] && echo 保留 || echo 关闭)
 - KernelSU：${KSU_VARIANT}
 - 工具链：$("${CLANG_BIN}/clang" --version 2>/dev/null | head -n 1)
 

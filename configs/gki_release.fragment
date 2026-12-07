@@ -2,6 +2,7 @@
 #
 # 发布向配置覆盖（会被 scripts/build-kernel.sh 复制并追加 LTO/KSU 项）
 #
+# 合并顺序：gki_defconfig -> mgk_64_k515_defconfig（mtk 模式）-> 本文件
 # 说明：arch/arm64/configs/gki_defconfig 是 AOSP 的调试/开发基线，
 # 默认开启 KASAN/KFENCE/UBSAN/PAGE_OWNER 等，直接量产会明显拖慢系统。
 # 这里关闭这些“仅调试”选项；LTO 由工作流输入决定，默认 Thin LTO。

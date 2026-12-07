@@ -5,8 +5,10 @@ name: Build GKI (OPPO Reno12 Pro / MT6985 / 5.15)
 #
 # 说明：
 # - 源码来自 oppo-source 官方仓库（内核主体 + vendor 模块两个仓库）
-# - 使用 gki_defconfig，AOSP Clang r450784e（与 OPPO build.config.constants 一致）
-# - 首次运行约 40-90 分钟；未在真机验证，刷机前务必备份 boot 分区
+# - 默认 gki_defconfig + MTK overlay（mgk_64_k515_defconfig），这是官方 MTK GKI 的内置驱动组合
+# - 纯 gki_defconfig 会缺 MTK/OPPO 内置驱动（如 OPLUS_MTK_DRM_GKI_NOTIFY），实测卡第一屏
+# - 使用 AOSP Clang r450784e（与 OPPO build.config.constants 一致）
+# - 首次运行约 60-120 分钟；未在真机验证，刷机前务必备份 boot 分区
 
 on:
   workflow_dispatch:
@@ -19,6 +21,14 @@ on:
         options:
           - none
           - bakasu
+      defconfig:
+        description: "内核配置：mtk=官方 gki_defconfig + mgk overlay（推荐）；gki=纯 AOSP GKI（会缺 MTK/OPPO 内置驱动，可能卡第一屏）"
+        required: true
+        type: choice
+        default: mtk
+        options:
+          - mtk
+          - gki
       lto:
         description: "LTO 模式（thin 推荐；full 内存占用高，16GB runner 可能 OOM）"
         required: true
@@ -37,6 +47,11 @@ on:
         required: false
         type: string
         default: ""
+      kernel_branch_tag:
+        description: "版本串里的 ACK 分支标签（默认 android13-5.15；只影响显示，不改模块 CRC）"
+        required: false
+        type: string
+        default: "android13-5.15"
       make_release:
         description: "构建完成后创建 GitHub Release"
         required: true
@@ -62,8 +77,10 @@ env:
   AK3_BRANCH: gki-2.0
   LTO_MODE: ${{ inputs.lto }}
   KSU_VARIANT: ${{ inputs.ksu }}
+  DEFCONFIG_MODE: ${{ inputs.defconfig }}
   KEEP_DEBUG: ${{ inputs.keep_debug && '1' || '0' }}
   KERNEL_SUFFIX: ${{ inputs.kernel_suffix }}
+  KERNEL_BRANCH_TAG: ${{ inputs.kernel_branch_tag }}
 
 jobs:
   build:
@@ -118,7 +135,7 @@ jobs:
       - name: 上传构建产物
         uses: actions/upload-artifact@v7
         with:
-          name: gki-mt6985-${{ github.run_number }}-${{ inputs.ksu }}
+          name: gki-mt6985-${{ github.run_number }}-${{ inputs.defconfig }}-${{ inputs.ksu }}
           path: artifacts/*
           if-no-files-found: error
 

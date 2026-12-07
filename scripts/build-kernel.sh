@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0
-# 使用 gki_defconfig + 发布向 fragment 编译 GKI Image。
+# 使用 gki_defconfig + MTK overlay（mgk_64_k515_defconfig）+ 发布向 fragment 编译 Image。
 # 输入环境变量：
+#   DEFCONFIG_MODE=mtk|gki  （默认 mtk：官方 gki + MTK overlay；gki：纯 AOSP GKI）
 #   LTO_MODE=thin|full      （默认 thin）
 #   KEEP_DEBUG=0|1          （默认 0：关闭 KASAN/KFENCE/UBSAN 等）
 #   KSU_VARIANT=none|bakasu （默认 none）
@@ -15,7 +16,14 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
 : "${KEEP_DEBUG:=0}"
 : "${KSU_VARIANT:=none}"
 : "${KERNEL_SUFFIX:=}"
+: "${DEFCONFIG_MODE:=mtk}"
+: "${KERNEL_BRANCH_TAG:=android13-5.15}"
 JOBS="${JOBS:-$(nproc)}"
+
+case "${KERNEL_BRANCH_TAG}" in
+android[0-9]*-[0-9.]*) ;;
+*) die "KERNEL_BRANCH_TAG 格式应类似 android13-5.15，当前为 '${KERNEL_BRANCH_TAG}'" ;;
+esac
 
 case "${KERNEL_SUFFIX}" in
 *[!A-Za-z0-9._-]*) die "KERNEL_SUFFIX 只能包含字母、数字、点、下划线、连字符：'${KERNEL_SUFFIX}'" ;;
@@ -29,6 +37,11 @@ thin | full) ;;
 *) die "LTO_MODE 只能是 thin 或 full，当前为 '${LTO_MODE}'" ;;
 esac
 
+case "${DEFCONFIG_MODE}" in
+mtk | gki) ;;
+*) die "DEFCONFIG_MODE 只能是 mtk 或 gki，当前为 '${DEFCONFIG_MODE}'" ;;
+esac
+
 export PATH="${CLANG_BIN}:${PATH}"
 
 log "构建参数"
@@ -36,6 +49,7 @@ printf '  KERNEL_DIR   = %s\n' "${KERNEL_DIR}"
 printf '  OUT_DIR      = %s\n' "${OUT_DIR}"
 printf '  CLANG        = %s\n' "$("${CLANG_BIN}/clang" --version | head -n 1)"
 printf '  LTO_MODE     = %s\n' "${LTO_MODE}"
+printf '  DEFCONFIG    = %s\n' "${DEFCONFIG_MODE}"
 printf '  KEEP_DEBUG   = %s\n' "${KEEP_DEBUG}"
 printf '  KSU_VARIANT  = %s\n' "${KSU_VARIANT}"
 printf '  KERNEL_SUFFIX= %s\n' "${KERNEL_SUFFIX}"
@@ -107,7 +121,7 @@ MAKE_ARGS=(
 	READELF=llvm-readelf
 	STRIP=llvm-strip
 	CROSS_COMPILE=aarch64-linux-gnu-
-	BRANCH=android13-5.15
+	BRANCH="${KERNEL_BRANCH_TAG}"
 	KMI_GENERATION=8
 	KCFLAGS=-D__ANDROID_COMMON_KERNEL__
 )
@@ -118,13 +132,26 @@ if [ "${CLEAN:-1}" = "1" ]; then
 fi
 mkdir -p "${OUT_DIR}"
 
-log "生成 gki_defconfig"
+log "生成基础 gki_defconfig"
 make "${MAKE_ARGS[@]}" gki_defconfig
 
-log "合并发布向 fragment"
+CONFIGS=("${OUT_DIR}/.config")
+
+if [ "${DEFCONFIG_MODE}" = "mtk" ]; then
+	OVERLAY_SRC="${KERNEL_DIR}/arch/arm64/configs/mgk_64_k515_defconfig"
+	[ -f "${OVERLAY_SRC}" ] || die "找不到 MTK overlay：${OVERLAY_SRC}"
+	OVERLAY="${BUILD_TMP}/mgk_64_k515.overlay"
+	# CONFIG_BUILD_CONFIG_FILE 是 OPPO 构建脚本的元数据，不是 Kconfig 符号
+	grep -v -E '^CONFIG_BUILD_CONFIG_FILE=' "${OVERLAY_SRC}" >"${OVERLAY}" || true
+	log "叠加 MTK 官方 overlay：mgk_64_k515_defconfig"
+	CONFIGS+=("${OVERLAY}")
+fi
+CONFIGS+=("${FRAG}")
+
+log "合并配置（base + ${DEFCONFIG_MODE} overlay + 发布 fragment）"
 (
 	cd "${KERNEL_DIR}" || exit 1
-	scripts/kconfig/merge_config.sh -m -O "${OUT_DIR}" "${OUT_DIR}/.config" "${FRAG}"
+	scripts/kconfig/merge_config.sh -m -O "${OUT_DIR}" "${CONFIGS[@]}"
 )
 make "${MAKE_ARGS[@]}" olddefconfig
 
@@ -132,6 +159,14 @@ log "关键配置检查"
 for opt in CONFIG_ARM64_4K_PAGES CONFIG_MODVERSIONS CONFIG_CFI_CLANG; do
 	grep -q "^${opt}=y" "${OUT_DIR}/.config" || warn "期望 ${opt}=y，但 .config 中未生效"
 done
+if [ "${DEFCONFIG_MODE}" = "mtk" ]; then
+	grep -q '^CONFIG_ARCH_MEDIATEK=y' "${OUT_DIR}/.config" ||
+		die "MTK overlay 未生效（CONFIG_ARCH_MEDIATEK 不是 y），不能继续"
+	grep -q '^CONFIG_OPLUS_MTK_DRM_GKI_NOTIFY=y' "${OUT_DIR}/.config" ||
+		warn "CONFIG_OPLUS_MTK_DRM_GKI_NOTIFY 未生效，显示相关内置驱动可能缺失"
+	grep -q '^CONFIG_MODULE_SIG_KEY="certs/mtk_signing_key.pem"' "${OUT_DIR}/.config" ||
+		warn "CONFIG_MODULE_SIG_KEY 不是 MTK 密钥，原厂模块签名可能不被信任"
+fi
 if [ "${LTO_MODE}" = "thin" ]; then
 	grep -q "^CONFIG_LTO_CLANG_THIN=y" "${OUT_DIR}/.config" || die "Thin LTO 未生效"
 fi
@@ -142,7 +177,7 @@ if [ "${KSU_VARIANT}" = "bakasu" ]; then
 	grep -q "^CONFIG_KSU=y" "${OUT_DIR}/.config" || die "CONFIG_KSU=y 未生效"
 fi
 
-log "开始编译 Image（-j${JOBS}，首次约 20-60 分钟）"
+log "开始编译 Image（-j${JOBS}，首次约 30-90 分钟）"
 make "${MAKE_ARGS[@]}" -j"${JOBS}" Image
 
 # ---------------------------------------------------------------------------

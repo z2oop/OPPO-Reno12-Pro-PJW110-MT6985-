@@ -1,7 +1,7 @@
 # OPPO Reno12 Pro（PJW110 / MT6985）GKI 5.15 构建工程
 
-> **状态：2026-12-07 修正版。**
-> 上一版只用了纯 `gki_defconfig`，实测刷入后卡第一屏；复盘发现官方 MTK GKI = `gki_defconfig` + `mgk_64_k515_defconfig` overlay，纯 GKI 缺少 MTK/OPPO 内置驱动（如 `OPLUS_MTK_DRM_GKI_NOTIFY`），内核明显偏小。本版默认改用 `mtk` 模式，但仍**没有在真机验证**，第 10 节列出了所有不确定项。
+> **状态：2026-12-09 二次修正版。**
+> 上一版根据 `mgk_64_k515_defconfig` 推断“官方 MTK GKI = gki + mgk”，并默认用 `mtk` 模式；但 `补充/boot_b` 内嵌的**真实原厂配置**（`补充/config`，Linux 5.15.197）明确显示：`CONFIG_ARCH_MEDIATEK` 未开启、**0 个 `CONFIG_MTK*` 内置项**、没有 `CONFIG_BUILD_CONFIG_FILE`/`CONFIG_ABI_MONITOR`/`CONFIG_OPLUS_MTK_DRM_GKI_NOTIFY`，且 `CONFIG_MODULE_SIG_ALL=y`、使用 `certs/signing_key.pem`。因此 `mgk` 不是这台 PJW110 的原厂配置，旧结论已推翻。本版新增 `stock` 模式（直接以原厂 5.15.197 配置为基线），默认 `stock` + Full LTO + 保留原厂调试项；源码仍是 5.15.180，和原厂 5.15.197 存在版本差，必须按第 10 节先验证。仍**没有在真机验证**。
 
 ---
 
@@ -10,16 +10,16 @@
 | 项目 | 内容 |
 | --- | --- |
 | 目标设备 | OPPO Reno12 Pro **中国版 PJW110**（天玑 9200+，MT6985），设备系统为 **ColorOS 16 / Android 16** |
-| 内核基线 | Linux **5.15.180**，ACK 分支 **`android13-5.15`**（这是 5.15 的 KMI 分支名，不是设备 Android 版本），KMI generation 8 |
+| 内核基线 | 源码 **5.15.180**；**原厂 boot 配置是 5.15.197**，ACK 分支 **`android13-5.15`**，KMI generation 8 |
 | 源码 | `oppo-source/android_kernel_oppo_mt6985` 分支 `oppo/mt6985_b_16.0.0_reno12_pro`，commit `bd56ea5e71b3cbf983f38a444e252a9c6f449e4a`（2026-02-28，ColorOS 16.0.2.401 CN01） |
 | 必须补合的仓库 | `oppo-source/android_kernel_modules_oppo_mt6985` 同分支，提供 `vendor/oplus`、`vendor/mediatek` |
-| 构建方式 | **`gki_defconfig` + `mgk_64_k515_defconfig` overlay** + 发布向 fragment，AOSP Clang **r450784e**，`make Image` |
-| 打包 | AnyKernel3（GKI 2.0 分支），**只替换 boot.img 中的 GKI Image**，保留原厂 vendor_boot / vendor_dlkm 模块 |
-| 产物 | `AnyKernel3_MT6985_<版本>_<模式>_<KSU>_<时间>.zip` + `Image` + `config` + `System.map` |
+| 构建方式 | **`stock` 模式：直接使用 `补充/config` 的原厂 5.15.197 配置**（已复制为 `configs/stock_5.15.197.config`）+ 发布 fragment，AOSP Clang **r450784e**，默认 Full LTO，`make Image` 或 `Image.lz4`；`mtk` 模式保留为对比项，不再是默认 |
+| 打包 | AnyKernel3（GKI 2.0 分支，固定提交），**只替换 boot.img 中的 GKI Image**，保留原厂 vendor_boot / vendor_dlkm 模块 |
+| 产物 | `AnyKernel3_MT6985_<版本>_<模式>_<镜像格式>_<KSU>_<时间>.zip` + `Image`/`Image.lz4` + `config` + `System.map` |
 
 > **关于「内核应该是 Android 16」**：设备确实是 Android 16，但 Google 给 5.15 内核的 ACK 分支名一直是 `android13-5.15`（5.15 的 KMI 就定在 Android 13 代际）；Android 14/15/16 的 5.15 设备仍沿用该分支。版本串里的 `android13` 是 KMI 代际，不是设备系统版本。如果原厂 `uname -r` 显示其他代际，可以只改版本串（不影响模块加载，原因见 F8），见 6.3 的 `kernel_branch_tag` 说明。
 
-这套流程做的是 **MTK GKI Image**（官方内置驱动组合），不是 OPPO 的 OKI 全量内核（后者还需要 OPPO 私有的 `build/build.sh`、设备 BoardConfig 与完整 vendor 模块打包流程）。
+这套流程做的是 **基于原厂 5.15.197 配置的 GKI Image**，不是 OPPO 的 OKI 全量内核（后者还需要 OPPO 私有的 `build/build.sh`、设备 BoardConfig 与完整 vendor 模块打包流程）；源码版本 5.15.180 仍是已知差异。
 
 
 ---
@@ -56,18 +56,19 @@ adb shell uname -r                      # 记录原厂内核版本，便于回�
 | F2 | 5.15 的 ACK 分支为 `android13-5.15`，KMI generation 8 | `build.config.constants` 第 1 行 `BRANCH=android13-5.15`；`build.config.common` 第 3 行 `KMI_GENERATION=8`。这是 5.15 的 KMI 分支名，与设备是 Android 13 还是 16 无关 |
 | F3 | 官方工具链为 Clang r450784e（14.0.x） | `build.config.constants` 第 2 行 `CLANG_VERSION=r450784e` |
 | F4 | 基础 GKI 配置就是 AOSP 的 `gki_defconfig`，OPPO 只改了 3 行 | 本地与 `aosp-mirror/kernel_common` 的 `android13-5.15` 版对比：OPPO 去掉了 `CONFIG_ZRAM=m`、`CONFIG_ZSMALLOC=m`，加了 `CONFIG_BLK_DEV_THROTTLING=y` |
-| F5 | 纯 `gki_defconfig` 里没有任何 `CONFIG_OPLUS_*` / `CONFIG_MTK_*` 内置项 | 对 719 行配置全文检索，0 命中；这正是上一版内核偏小、卡第一屏的原因 |
-| F5b | 官方 MTK GKI 是 `gki_defconfig` + `mgk_64_k515_defconfig` **overlay** | `mgk` 只有 1052 行，缺少 `CONFIG_EXT4_FS`、`CONFIG_MODVERSIONS`、`CONFIG_LTO_*` 等基础项，不可能是独立 defconfig；`scripts/gen_build_config.py` 在 `KERNEL_DEFCONFIG=gki_defconfig` 时固定使用 `build.config.mtk.aarch64`，并把 `DEFCONFIG` 生成为 `gki_defconfig <overlays>`；`mgk` 首行 `CONFIG_BUILD_CONFIG_FILE="build.config.mtk.aarch64"` 就是给这个脚本读的 |
-| F5c | `mgk` overlay 的构成：177 个 `=y` 内置项 + 718 个 `=m` vendor 模块项 | 本地统计；`=y` 里包含 `CONFIG_ARCH_MEDIATEK=y`、`CONFIG_OPLUS_MTK_DRM_GKI_NOTIFY=y`、`CONFIG_MTK_THERMAL=y` 等，决定 Image 的 MTK 内置驱动；`=m` 由原厂 vendor 模块提供 |
-
-| F6 | 默认配置带 KASAN/KFENCE/UBSAN/PAGE_OWNER | `arch/arm64/configs/gki_defconfig` 第 688–705 行 |
-| F7 | 默认 LTO 为 full + CFI | 同文件第 100–101 行 |
+| F5 | 纯 `gki_defconfig` 里没有 `CONFIG_OPLUS_*` / `CONFIG_MTK_*` 内置项，但**原厂配置也没有** `CONFIG_MTK*` | 对 719 行 `gki_defconfig` 检索 0 命中；对 `补充/config` 检索 `CONFIG_MTK` 为 0（`CONFIG_ARCH_MEDIATEK` 还是 not set）。所以“缺 MTK 内置项导致卡第一屏”不再成立 |
+| F5b | ~~官方 MTK GKI = gki + mgk overlay~~ **已被原厂配置推翻** | `补充/config` 没有 `CONFIG_BUILD_CONFIG_FILE`、没有 `CONFIG_ABI_MONITOR`、没有 `CONFIG_OPLUS_MTK_DRM_GKI_NOTIFY`，`CONFIG_MODULE_SIG_ALL=y` 且 key 是 `certs/signing_key.pem`；而 `mgk` 恰好相反。`mgk` 只适用于另一类 OPPO MTK 构建（`build.config.mtk.aarch64`），不是这台 PJW110 的 stock 配置 |
+| F5c | `mgk` overlay 的构成：175 个活动 `=y` + 712 个活动 `=m` | 本地统计；另有 2 个 `#CONFIG_...=y` 和 6 个 `#CONFIG_...=m` 被旧统计算入 177/718。它含有 `ARCH_MEDIATEK=y`、`OPLUS_MTK_DRM_GKI_NOTIFY=y`、`MTK_THERMAL=y` 等，但这些都不在原厂配置里 |
+| F6 | 原厂配置带 KASAN/KFENCE/UBSAN/PAGE_OWNER/DEBUG_MEMORY_INIT | `补充/config`：`CONFIG_KASAN=y`、`CONFIG_KFENCE=y`、`CONFIG_UBSAN=y`、`CONFIG_PAGE_OWNER=y`、`CONFIG_DEBUG_MEMORY_INIT=y`；与 AOSP gki 一致 |
+| F7 | 原厂 LTO 为 full + CFI | `补充/config`：`CONFIG_LTO_CLANG_FULL=y`、`CONFIG_CFI_CLANG=y` |
 | F8 | 模块校验在「带 CRC」时忽略内核版本段 | `kernel/module.c` 第 1316–1325 行 `same_magic()`；GKI 开了 `CONFIG_MODVERSIONS=y`，所以 `-android13-8-o...` 这类版本后缀不决定模块能否加载，CRC/KMI 才决定 |
 | F9 | 公开 zip 只有内核主体，**没有 `vendor/`** | 对 87891 个 zip 条目检索 `vendor/`，0 命中；解压后 34 个符号链接指向 `../../vendor/oplus/...`，全部悬空 |
 | F10 | 缺 `vendor/` 会直接编译失败 | `drivers/soc/Makefile` 第 42–57 行的 `#ifdef` 只是注释，`obj-y += oplus/dfr/`、`oplus/boot/`、`oplus/dft/`、`oplus/storage/` 对 GNU make 仍然生效，会进入不存在的目录 |
 | F11 | `vendor/` 在独立仓库里，且同分支同版本 | `oppo-source/android_kernel_modules_oppo_mt6985` 分支 `oppo/mt6985_b_16.0.0_reno12_pro`，commit `e3d77f59...`，提交信息同为 `PJW110_16.0.2.401(CN01)`；其 10720 个树条目覆盖了全部 34 个符号链接目标（已逐一核对） |
-| F12 | `mgk_64_k515_defconfig` 是 MTK GKI 的 **overlay**，不是 vendor-only，也不是独立配置 | 第 1–3 行：`CONFIG_BUILD_CONFIG_FILE="build.config.mtk.aarch64"`、`CONFIG_MODULE_SIG_KEY="certs/mtk_signing_key.pem"`、`CONFIG_MODULE_SIG_ALL` 关闭；177 个 `=y` 编进 Image，718 个 `=m` 是 vendor 模块；`build.config.mtk.aarch64` 的 `ABI_OUT_TAG=mtk`、`KMI_SYMBOL_LIST=android/abi_gki_aarch64_mtk` 也说明它是内核侧构建配置 |
-| F13 | 上一版卡第一屏的直接原因（推断） | 纯 `gki_defconfig` 缺少 `mgk` 的 177 个 `=y` 内置项，尤其是 `CONFIG_OPLUS_MTK_DRM_GKI_NOTIFY=y` 这类显示/平台通知；Image 体积也明显小于官方。改为 `mtk` 模式后应接近官方；但 AVB/DTB 仍可能导致卡屏（见 U17） |
+| F12 | `mgk_64_k515_defconfig` 是另一套 OPPO MTK 构建的 overlay，**不是 PJW110 stock** | 首行 `CONFIG_BUILD_CONFIG_FILE="build.config.mtk.aarch64"`、`CONFIG_MODULE_SIG_KEY="certs/mtk_signing_key.pem"`、`CONFIG_MODULE_SIG_ALL` 关闭；原厂配置没有这些。保留 `mtk` 模式只用于对比/实验 |
+| F13 | 上一版卡第一屏的原因**仍未确定** | 纯 GKI 与原厂配置的差异不再是“缺 MTK 内置项”；更可能是 AVB/vbmeta、boot 头/DTB 布局、内核 5.15.180 vs 原厂 5.15.197、AK3 重打包方式。需要按第 10 节做 A/B 验证，不能再用旧结论 |
+| F14 | 原厂 boot 内嵌配置可提取且与 `补充/config` 完全一致 | `补充/boot_b` 是 64 MiB Android boot v4（header 1584、kernel offset 4096、kernel_size 25226269、LZ4 legacy 6 块）；解出的 raw Image 47,917,568 B；`extract-ikconfig` 得到 6994 行、`Linux/arm64 5.15.197`，sha256 与 `补充/config` 相同 |
+| F15 | 原厂配置的总体构成 | 1952 个 `=y`、仅 2 个 `=m`、3529 个 `# ... is not set`；只有 6 个 `CONFIG_OPLUS_*` 为 `y`，`CONFIG_ARCH_MEDIATEK` 未开启；`CONFIG_MODULE_SIG_ALL=y`、`CONFIG_MODULE_SIG_KEY="certs/signing_key.pem"` |
 
 > 说明：F4 的 AOSP 对比文件来自 GitHub 镜像 `aosp-mirror/kernel_common`（`android13-5.15` 分支）。本机无法访问 `android.googlesource.com`，因此无法直接与 Google 官方 git 再核对一次，但镜像内容与 AOSP 一致，且差异只有 3 行，不影响结论。
 
@@ -96,9 +97,10 @@ adb shell uname -r                      # 记录原厂内核版本，便于回�
 合并后：
 
 - 34 个 vendor 符号链接全部可解析；
-- `mtk` 模式下，`mgk` overlay 的 **177 个 `=y`** 会编入 Image；其中一部分 OPPO/MTK 代码就在 `vendor/` 里（通过符号链接进来），所以 vendor 不只是“让目录存在”，而是**实际参与编译**；718 个 `=m` 不编，继续由原厂 vendor 模块提供；
-- 只有切到 `gki` 模式（纯 AOSP，不推荐）时，才几乎不编 vendor 代码——但那样会缺 MTK/OPPO 内置驱动，上一版就是这样卡第一屏的；
-- `Kconfig.ext` 引入的 `OPLUS_FEATURE_PERFORMANCE_SCHED` 默认 `y` 只让 Kbuild 进入 `oplus_cpu/sched/`，其子模块由默认 `n` 的 `SCHED_ASSIST` 等控制；真正影响 Image 的是 `mgk` 里那 177 个 `=y`；
+- `stock` 模式下，`configs/stock_5.15.197.config` 直接作为 `.config`；其中原厂的 OPPO 功能项（仅 6 个 `=y`）和 vendor 符号链接代码会参与编译，但它**没有** `CONFIG_MTK*` 内置驱动；这和原厂 boot 一致，不要再把 `mtk` 的 175 个 `=y` 当成必需；
+- `mtk` 模式下，`mgk` overlay 的 **175 个 `=y`** 会编入 Image；其中一部分 OPPO/MTK 代码就在 `vendor/` 里（通过符号链接进来），所以 vendor 不只是“让目录存在”，而是**实际参与编译**；712 个 `=m` 不编，继续由原厂 vendor 模块提供；该模式与原厂配置不符，只用于对比；
+- `gki` 模式（纯 AOSP）几乎不编 vendor 代码，只用于排错；
+- `Kconfig.ext` 引入的 `OPLUS_FEATURE_PERFORMANCE_SCHED` 默认 `y` 只让 Kbuild 进入 `oplus_cpu/sched/`，其子模块由默认 `n` 的 `SCHED_ASSIST` 等控制；原厂配置是否启用这些，以 `补充/config` 为准；
 - 原厂 vendor 模块仍由手机 `vendor_boot` / `vendor_dlkm` 提供，不被本刷机包替换。
 
 `scripts/fetch-source.sh` 在合并后会执行 `find -xtype l`，若有悬空链接会直接失败并列出前 20 条，避免出现难以定位的 Kbuild 报错。
@@ -110,12 +112,14 @@ adb shell uname -r                      # 记录原厂内核版本，便于回�
 ```
 Reno12Pro_MT6985_GKI/
 ├── .github/workflows/build-gki.yml   # GitHub Actions 工作流
-├── configs/gki_release.fragment      # 发布向配置覆盖（关闭调试项）
+├── configs/gki_release.fragment      # 发布向配置覆盖（固定页大小/模块校验；调试项由脚本条件生成）
+├── configs/stock_5.15.197.config     # 从 补充/boot_b 提取的原厂 5.15.197 配置（stock 模式默认基线）
 ├── scripts/
 │   ├── lib.sh                        # 公共变量/函数
 │   ├── fetch-source.sh               # 克隆内核 + vendor，校验版本与符号链接
 │   ├── fetch-toolchain.sh            # AOSP Clang r450784e，失败回退 clang-14
-│   ├── build-kernel.sh               # defconfig + fragment + make Image
+│   ├── build-kernel.sh               # defconfig + fragment + make Image/Image.lz4
+│   ├── extract-stock-config.sh       # 从 stock boot.img/设备提取 .config
 │   ├── package-ak3.sh                # 打包 AnyKernel3
 │   └── build-local.sh                # 本地一键构建
 ├── docs/UNCERTAINTIES.md             # 不确定项与验证方法（详细版）
@@ -162,37 +166,61 @@ git push -u origin main
 1. 仓库页面 → **Actions** → 左侧 **Build GKI (OPPO Reno12 Pro / MT6985 / 5.15)**；
 2. 右侧 **Run workflow**，第一次建议保持默认：
    - `ksu = none`
-   - `defconfig = mtk` ← **关键**：官方 GKI + MTK overlay
-   - `lto = thin`
-   - `keep_debug = false`
+   - `defconfig = stock` ← **关键**：直接使用原厂 5.15.197 配置，不再用 mgk
+   - `lto = full`
+   - `kernel_image_format = raw`（首次 bring-up 先 raw；原厂 boot 内是 LZ4 legacy，需要逐字节对比时再试 `lz4`）
+   - `keep_debug = true`（原厂配置带 KASAN/KFENCE，先保持一致；确认能开机后再考虑关闭）
    - `kernel_suffix` 留空
    - `kernel_branch_tag = android13-5.15`
    - `make_release = false`
-3. 运行时间约 **60–120 分钟**（clone 两个仓库 + 下载 600MB 左右 Clang + 叠加 overlay 后编译量更大）。
+3. 运行时间约 **90–180 分钟**（clone 两个仓库 + 下载 600MB 左右 Clang + Full LTO 链接；首次可能更久）。
 
 ### 6.3 参数说明
 
 | 参数 | 默认 | 说明 |
 | --- | --- | --- |
 | `ksu` | `none` | `bakasu` 会通过 BakaSU 官方 `kernel/setup.sh` 集成 KernelSU；**未实测**，失败时先用 `none` 确认基础内核可编译 |
-| `defconfig` | `mtk` | `mtk` = `gki_defconfig` + `mgk_64_k515_defconfig` overlay（官方 MTK GKI 内置驱动）；`gki` = 纯 AOSP GKI，会明显偏小并可能卡第一屏，仅用于对比/排错 |
-| `lto` | `thin` | `thin` 内存占用低、链接快；`full` 更接近 `gki_defconfig` 原值，但 16GB runner 可能 OOM |
-| `keep_debug` | `false` | `true` 保留 KASAN/KFENCE/UBSAN/PAGE_OWNER，仅用于调试，日常使用会明显变慢 |
+| `defconfig` | `stock` | `stock` = 直接使用原厂 5.15.197 配置；`mtk` = `gki_defconfig` + `mgk` overlay（已被原厂配置推翻，仅对比）；`gki` = 纯 AOSP（仅排错） |
+| `lto` | `full` | 与原厂 `CONFIG_LTO_CLANG_FULL=y` 一致；链接内存占用高，工作流已加 8 GiB swap、超时 360 分钟。链接失败时改 `thin` |
+| `kernel_image_format` | `raw` | `raw` 产出 `Image`；`lz4` 产出 `Image.lz4`。原厂 boot 内 kernel 是 LZ4 legacy，首次 bring-up 建议先 raw，再对比 lz4 |
+| `keep_debug` | `true` | 原厂配置带 KASAN/KFENCE/UBSAN/PAGE_OWNER/DEBUG_MEMORY_INIT；先保持一致，确认能开机后再关闭。此前 `true` 被静态 fragment 覆盖的问题已修正 |
 | `kernel_suffix` | 空 | 写入 `CONFIG_LOCALVERSION`，只影响版本显示，不影响模块加载（见 F8） |
 | `kernel_branch_tag` | `android13-5.15` | 版本串里的 ACK 标签；只影响 `uname -r` 显示。若原厂显示 `android16-5.15` 之类，可改成相同值，但**不会改变模块 CRC/KMI** |
 | `make_release` | `false` | 构建成功后用 `gh release create` 建 Release；需要仓库 `contents: write` 权限 |
 
 ### 6.4 产物
 
-Actions 运行页底部 **Artifacts** 下载 `gki-mt6985-<run_number>-<defconfig>-<ksu>`，包含：
+Actions 运行页底部 **Artifacts** 下载 `gki-mt6985-<run_number>-<defconfig>-<image_format>-<ksu>`，包含：
 
-- `AnyKernel3_MT6985_<kernel-release>_<defconfig-mode>_<ksu>_<时间>.zip` —— 刷机包
+- `AnyKernel3_MT6985_<kernel-release>_<defconfig-mode>_<image_format>_<ksu>_<时间>.zip` —— 刷机包
 - 同名 `.sha256`
-- `Image` —— 原始 GKI 内核镜像
+- `Image` 或 `Image.lz4` —— GKI 内核镜像（由 `kernel_image_format` 决定）
 - `config` —— 最终 `.config`
+- `image-format.txt`
 - `System.map`
 - `kernel-release.txt`
 - `build-info.txt` / `release-notes.md`
+
+### 6.5 stock 配置与对比
+
+本项目已把 `补充/boot_b` 内嵌的原厂 5.15.197 配置复制为 `configs/stock_5.15.197.config`；`stock` 模式直接用它作为基线。注意源码是 5.15.180，`olddefconfig` 会调整 5.15.197 中新增/删除的符号，构建日志会给出警告。
+
+刷机前最好再从你手机当前 boot.img 提取一次 `.config`，确认 OTA 版本与 `补充` 一致：
+
+```bash
+# 从 boot.img（推荐；需要 unpack_bootimg 或 magiskboot）
+bash scripts/extract-stock-config.sh --boot /path/to/stock-boot.img
+
+# 或从已 root 的设备
+bash scripts/extract-stock-config.sh --device
+
+# 对比“启用的选项”
+grep '^CONFIG_' artifacts/stock.config | sort > /tmp/stock.enabled
+grep '^CONFIG_' artifacts/config | sort > /tmp/build.enabled
+diff -u /tmp/stock.enabled /tmp/build.enabled | less
+```
+
+> 如果 stock 内核没有启用 `CONFIG_IKCONFIG`，`extract-ikconfig` 会失败；这时只能从 OPPO 的 `build/` 私有脚本/BoardConfig 侧找配置，不能凭空补。
 
 ---
 
@@ -220,11 +248,13 @@ bash scripts/build-local.sh
 SOURCE_DIR=/path/to/android_kernel_oppo_mt6985-oppo-mt6985_b_16.0.0_reno12_pro \
   bash scripts/build-local.sh
 
-# 可选
-LTO_MODE=full KSU_VARIANT=bakasu bash scripts/build-local.sh
+# 可选：切 Image.lz4 或改 LTO/KSU
+KERNEL_IMAGE_FORMAT=lz4 LTO_MODE=full KSU_VARIANT=bakasu bash scripts/build-local.sh
 ```
 
 资源建议：**内存 ≥ 16 GiB、磁盘 ≥ 30 GiB**。首次编译约 20–60 分钟（视 CPU 而定）。
+
+> 源码/AK3 默认严格固定到验证过的提交：拉取失败或本地源码版本不是 `5.15.180` 会直接退出。确认风险后可用 `STRICT_PIN=0`（源码）或 `AK3_STRICT_PIN=0`（AnyKernel3）放行 pin 失败、用 `ALLOW_KERNEL_VERSION_MISMATCH=1` 放行版本差异；这些都会降低可复现性，不建议用于发布包。
 
 > 本地构建会修改源码树：vendor 会被补到 `SOURCE_DIR` 的**父目录**（`<source>/../vendor`）；若选 `bakasu` 还会改 `drivers/Makefile`、`drivers/Kconfig`。建议对源码目录做备份，或让脚本自己 clone。
 >
@@ -283,9 +313,9 @@ fastboot --disable-verity --disable-verification flash vbmeta vbmeta_backup.img
 ### 9.1 为什么用 OPPO 源码而不是 Google ACK
 
 - OPPO 这棵树本身就是 `android13-5.15` ACK + OPPO/MTK 改动，`gki_defconfig` 与 AOSP 仅差 3 行；
-- 官方 MTK GKI 还会叠加 `mgk_64_k515_defconfig`，把 MTK/OPPO 的内置驱动（177 个 `=y`）编进 Image；只编纯 `gki_defconfig` 会缺这些，正是上一版卡第一屏的原因；
-- 用 OPPO 源码可以带上 OPPO 对 f2fs 等核心子系统的改动，理论上更贴近原厂数据格式；但**部分改动在 `CONFIG_OPLUS_*` 下，具体是否启用取决于 overlay**，不能保证与 ColorOS 原厂完全一致（见 U6），刷机前仍应备份数据；
-- 版本正好是设备对应的 5.15.180，KMI generation 8 与 `build.config.common` 一致。
+- 原厂配置（`补充/config`，5.15.197）没有 `mgk` 的 MTK 内置项；`mgk` 属于另一套 `build.config.mtk.aarch64` 构建，不能作为 PJW110 的 stock 基线；
+- 用 OPPO 源码可以带上 OPPO 对 f2fs 等核心子系统的改动，理论上更贴近原厂数据格式；但源码是 5.15.180、原厂是 5.15.197，且原厂 5.15.197 的配置符号未必都能在 5.15.180 上找到，`olddefconfig` 会调整；
+- KMI generation 8 与 `build.config.common` 一致，但版本差仍是 CRC/行为风险，见 U5。
 
 ### 9.2 为什么只编 Image，不编 vendor 模块
 
@@ -298,11 +328,11 @@ fastboot --disable-verity --disable-verification flash vbmeta vbmeta_backup.img
 `kernel/module.c` 的 `same_magic()` 在模块带 CRC 时只比较 vermagic 中**空格之后**的部分（SMP、preempt、mod_unload、modversions、aarch64 等），忽略内核版本字符串。GKI 开了 `CONFIG_MODVERSIONS=y`，原厂模块带 CRC，因此：
 
 - 我们编出的 `5.15.180-android13-8-o-g...` 与原厂 `5.15.180-...` 版本字符串不同，**不影响加载**；
-- 真正影响加载的是 **CRC 与 KMI 符号**。同源码、同 sublevel、同 `gki_defconfig + mgk overlay` 能最大程度保证 CRC 一致，但无法 100% 保证（见 U5）。
+- 真正影响加载的是 **CRC 与 KMI 符号**。同源码、同 sublevel、同 `stock` 配置能最大程度保证 CRC 一致，但源码是 5.15.180、原厂是 5.15.197，仍无法 100% 保证（见 U5）。
 
-### 9.4 为什么默认关 KASAN 等
+### 9.4 为什么默认保留 KASAN 等
 
-`gki_defconfig` 是 AOSP 的开发/调试基线，默认开 KASAN/KFENCE/UBSAN/PAGE_OWNER。日常使用会带来明显性能与内存开销，因此 `configs/gki_release.fragment` 默认关闭它们；LTO 默认改为 thin（BakaSU 教程也建议 `LTO=thin`，避免小内存机器链接失败）。
+原厂 5.15.197 配置明确开启 KASAN/KFENCE/UBSAN/PAGE_OWNER/DEBUG_MEMORY_INIT；首次 bring-up 应尽量贴近原厂，避免把“调试项被关”引入的新行为误判为配置问题。`KEEP_DEBUG=0` 时脚本才动态追加关闭项，`KEEP_DEBUG=1` 不碰这些选项（此前静态 fragment 会覆盖 `keep_debug=true`，已修正）。LTO 默认 full，与原厂 `CONFIG_LTO_CLANG_FULL=y` 一致；工作流加了 8 GiB swap 并把超时提高到 360 分钟。内存不足或链接失败时再改 `LTO_MODE=thin`。
 
 ### 9.5 为什么不用 Bazel / build.sh
 
@@ -314,14 +344,16 @@ OPPO 官方构建入口是 `Android.mk` → `cd kernel && ./build/build.sh`，�
 
 这些都不在公开源码里。本工程改用 plain make + 固定 defconfig，绕开私有构建系统；代价是没有 KMI 裁剪、没有官方 boot.img 打包，需用 AnyKernel3 代替。
 
-### 9.6 上一版为什么卡第一屏（复盘）
+### 9.6 上一版为什么卡第一屏（复盘已改写）
 
-你反馈的两个现象是同一件事的两面：
+旧复盘把“纯 gki 缺 mgk 的 175 个 =y”当成原因，但 `补充/config` 证明原厂配置也没有这些项，因此该解释不成立。
 
-1. **大小不一致**：上一版只用了纯 `gki_defconfig`，Image 只有 AOSP GKI 的内容；官方 Image 还包含 `mgk` overlay 的 177 个 `=y` 内置项（MTK 平台、`OPLUS_MTK_DRM_GKI_NOTIFY` 等），所以官方内核更大。
-2. **卡第一屏**：缺少这些内置项后，内核可能在显示/平台初始化阶段就挂了，来不及进 adb；这比“模块不匹配”更早。
+目前只能确认：
 
-本版 `defconfig=mtk` 会把 `mgk_64_k515_defconfig` 作为 overlay 合并。若仍然卡第一屏，说明问题在更外层（AVB/vbmeta、boot header、DTB、分区），见 U17/U19，而不是配置。
+1. 上一版 Image 明显小于官方（用户反馈），但这**不能**用“缺 mgk 内置项”解释；需要按同配置重建后再比较。
+2. 卡第一屏可能来自 AVB/vbmeta、boot header/DTB 布局、5.15.180 vs 5.15.197、AK3 重打包；这些都比“缺 MTK 驱动”更值得先排查（见 U17–U19）。
+
+本版 `defconfig=stock` 用原厂配置重建；若仍然卡第一屏，优先按第 10 节做 A/B 对比，而不是继续加 `mgk` 选项。
 
 ---
 
@@ -333,20 +365,21 @@ OPPO 官方构建入口是 `Android.mk` → `cd kernel && ./build/build.sh`，�
 | --- | --- | --- | --- |
 | U1 | 整个工作流未在真实 GitHub Actions 运行过 | **未实测**（本机无 Linux/无法建仓库） | 首次运行可能暴露依赖或路径问题 |
 | U2 | 未在真机刷入验证 | **未实测** | 可能无法开机/模块加载失败 |
-| U3 | 官方 release GKI 的精确配置 | **基本确定**是 `gki_defconfig + mgk_64_k515_defconfig`（证据 F5b），但设备 BoardConfig 可能还有别的 overlay | 若原厂还有私有 overlay，我们的 Image 可能仍缺少量内置项 |
-| U4 | 关闭 KASAN/KFENCE/UBSAN 是否与原厂一致 | **主动偏离**，原厂大概率也关闭，但无公开配置可证 | 不影响模块 CRC；仅性能/调试能力不同 |
-| U5 | CRC/KMI 是否与原厂模块完全一致 | **无法保证**，只能靠同源码同版本最大化兼容 | 模块可能报 `disagrees about version of symbol` |
-| U6 | `mgk` 的 177 个 `=y` 是否与原厂完全一致 | **不确定**；本版按公开 overlay 合并，原厂可能再加 BoardConfig overlay | 少了某个内置驱动就可能卡第一屏或功能缺失 |
+| U3 | 原厂 release GKI 的精确配置 | **已提取**：`补充/config`（5.15.197），不是 gki+mgk；源码 5.15.180 仍有版本差 | 5.15.197 的新符号在 5.15.180 上会被 olddefconfig 调整，可能造成行为/CRC 差异 |
+| U4 | 关闭 KASAN/KFENCE/UBSAN 是否与原厂一致 | 原厂**开启**；本版默认 `keep_debug=true` 保持一致 | 关闭仅影响性能/调试，不影响模块 CRC |
+| U5 | CRC/KMI 是否与原厂模块完全一致 | **无法保证**，只能靠同源码同版本最大化兼容；源码 5.15.180 vs 原厂 5.15.197 | 模块可能报 `disagrees about version of symbol` |
+| U6 | `mgk` overlay 是否与原厂一致 | **否**；原厂配置没有 MTK 内置项，`mtk` 仅保留为对比模式 | 继续用 mtk 会引入原厂未启用的代码，可能改变启动行为 |
 | U7 | AOSP Clang r450784e 下载地址可用性 | 本机网络无法访问 `android.googlesource.com`，**未直接验证** | 失败时脚本自动回退发行版 clang-14 |
-| U8 | `git clone --depth 1` 2GB 仓库在 Actions 的耗时 | 未实测 | 可能 5–15 分钟；超时上限已设 240 分钟 |
+| U8 | `git clone --depth 1` 2GB 仓库在 Actions 的耗时 | 未实测 | 可能 5–15 分钟；超时上限已设 360 分钟 |
 | U9 | AnyKernel3 `gki-2.0` 对 MT6985 boot header 的兼容性 | 未实测；该分支广泛用于 GKI 2.0 机型 | 刷入可能失败或无法启动 |
 | U10 | BakaSU 在 5.15 上的集成 | **未实测**，默认关闭 | 开启后可能编译失败或无法开机 |
 | U11 | 你手上的 zip 是 16.0.0，GitHub 分支已到 16.0.2.401 | 默认用分支并 pin commit | 若设备仍为 16.0.0，驱动/模块版本可能有差异 |
 | U12 | ColorOS 16 的 AVB/vbmeta 策略 | 未验证 | 刷入后可能因校验失败无法启动，需要额外处理 vbmeta |
 | U16 | 原厂是否为 4K 页 | 假设是（GKI 默认），未实测 | 若是 16K 页，镜像无法启动；用 `adb shell getconf PAGE_SIZE` 确认 |
-| U17 | 卡第一屏是否还有 AVB/DTB 因素 | 未验证；`mtk` 配置修的是内置驱动，不保证绕过 AVB | 若 `mtk` 版仍卡屏，优先试 `fastboot --disable-verity --disable-verification flash vbmeta`，或用官方 boot.img 手工替换 kernel |
-| U18 | 产物大小是否与官方一致 | 未实测；`mtk` 应明显大于纯 `gki`，但 BoardConfig 私有 overlay 仍可能造成差异 | 用 `magiskboot unpack` 解官方 boot.img，对比 `kernel` 大小；差很多说明配置仍不完整 |
+| U17 | 卡第一屏是否还有 AVB/DTB 因素 | 未验证；stock 配置解决的是“配置基线”问题，不保证绕过 AVB | 仍卡屏时优先试 `fastboot --disable-verity --disable-verification flash vbmeta`，或用官方 boot.img + 手工替换 kernel 做 A/B |
+| U18 | 产物大小是否与官方一致 | 未实测；原厂 raw Image 是 47,917,568 B，可作基准；stock 构建应接近，但 5.15.180 源码与 5.15.197 配置的差异会造成偏差 | 用 `magiskboot unpack` 解 `补充/boot_b` 对比 `kernel` 解压后大小；差很多说明配置/源码版本仍不一致 |
 | U19 | AnyKernel3 是否保留官方 boot.img 的 DTB/header | 未实测；AK3 `gki-2.0` 有 dtb/kernel_dtb 处理逻辑 | 若怀疑 DTB 丢失，改用官方 boot.img + `magiskboot` 手工 repack |
+| U20 | stock 配置引用 `certs/signing_key.pem`，公开源码只有 `certs/mtk_signing_key.pem` | 已加构建警告；只构建 Image 通常不触发 | 若要构建/签名模块，需补密钥或改 `CONFIG_MODULE_SIG_KEY`，否则签名步骤会失败 |
 
 ---
 
@@ -357,9 +390,9 @@ OPPO 官方构建入口是 `Android.mk` → `cd kernel && ./build/build.sh`，�
 - [ ] 已备份 `boot`（强烈建议连 `vbmeta` 一起备份）；
 - [ ] 仓库根目录能看到 `.github/workflows/build-gki.yml`；
 - [ ] Actions 没有被禁用（Settings → Actions → General）；
-- [ ] 第一次跑默认参数（`defconfig=mtk`、`ksu=none`、`lto=thin`、`keep_debug=false`）；
-- [ ] 日志中出现 `源码准备完成`、`工具链：`、`叠加 MTK 官方 overlay`、`Image 大小：`、`编译完成`；
-- [ ] 日志中的关键配置检查通过（`CONFIG_ARCH_MEDIATEK=y`，`OPLUS_MTK_DRM_GKI_NOTIFY` 未告警）；
+- [ ] 第一次跑默认参数（`defconfig=stock`、`ksu=none`、`lto=full`、`kernel_image_format=raw`、`keep_debug=true`）；
+- [ ] 日志中出现 `使用原厂配置作为基线`、`工具链：`、`Image 大小：`、`编译完成`；
+- [ ] 日志中的关键配置检查通过（stock 基线 `CONFIG_ARCH_MEDIATEK is not set`；若源码 5.15.180 与配置 5.15.197 有差异，会给出警告）；
 - [ ] 下载 artifact 后核对 `.sha256`；
 - [ ] 刷入前再确认一次机型与分区。
 
@@ -371,7 +404,7 @@ OPPO 官方构建入口是 `Android.mk` → `cd kernel && ./build/build.sh`，�
 
 - OPPO 内核仓库：<https://github.com/oppo-source/android_kernel_oppo_mt6985/tree/oppo/mt6985_b_16.0.0_reno12_pro>
 - OPPO vendor 模块仓库：<https://github.com/oppo-source/android_kernel_modules_oppo_mt6985/tree/oppo/mt6985_b_16.0.0_reno12_pro>
-- MTK GKI overlay（177 个 `=y` 来源）：<https://github.com/oppo-source/android_kernel_oppo_mt6985/blob/oppo/mt6985_b_16.0.0_reno12_pro/arch/arm64/configs/mgk_64_k515_defconfig>
+- `mgk_64_k515_defconfig`（另一套 OPPO MTK 构建的 overlay，不是 PJW110 stock）：<https://github.com/oppo-source/android_kernel_oppo_mt6985/blob/oppo/mt6985_b_16.0.0_reno12_pro/arch/arm64/configs/mgk_64_k515_defconfig>
 - OPPO 的 build.config 生成脚本（证明 overlay 机制）：<https://github.com/oppo-source/android_kernel_oppo_mt6985/blob/oppo/mt6985_b_16.0.0_reno12_pro/scripts/gen_build_config.py>
 - AOSP 5.15 GKI 配置（镜像）：<https://github.com/aosp-mirror/kernel_common/blob/android13-5.15/arch/arm64/configs/gki_defconfig>
 - Android 官方内核构建文档：<https://source.android.com/docs/setup/build/building-kernels>

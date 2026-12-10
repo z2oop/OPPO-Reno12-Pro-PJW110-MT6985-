@@ -40,6 +40,13 @@ VENDOR_COMMIT="${VENDOR_COMMIT:-e3d77f5975b1ef1e52df67730d4eb8f5c0b41c3a}"
 # GKI 2.0 通用 AnyKernel3
 AK3_REPO="${AK3_REPO:-https://github.com/WildKernels/AnyKernel3.git}"
 AK3_BRANCH="${AK3_BRANCH:-gki-2.0}"
+# 固定到验证过的提交；AK3_STRICT_PIN=1 时拉取失败直接退出，避免构建不可复现。
+AK3_COMMIT="${AK3_COMMIT:-e1e9dce98430c5c6f231f7094a8c7f4ecaf50948}"
+AK3_STRICT_PIN="${AK3_STRICT_PIN:-1}"
+
+# 源码 pin 失败时默认直接失败；调试网络问题时可设 STRICT_PIN=0。
+STRICT_PIN="${STRICT_PIN:-1}"
+EXPECTED_KERNEL_VERSION="${EXPECTED_KERNEL_VERSION:-5.15.180}"
 
 log() {
 	printf '\n\033[1;34m==> %s\033[0m\n' "$*"

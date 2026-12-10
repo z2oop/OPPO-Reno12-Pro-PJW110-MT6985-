@@ -27,7 +27,11 @@ clone_at_commit() {
 			warn "${name} 分支 HEAD 为 ${got}，期望 ${commit}；尝试拉取固定提交"
 			if git -C "${dest}" fetch --depth 1 origin "${commit}" 2>/dev/null; then
 				git -C "${dest}" checkout -q FETCH_HEAD
+				got="$(git -C "${dest}" rev-parse HEAD)"
+				[ "${got}" = "${commit}" ] || die "${name} 切换后 HEAD 为 ${got}，期望 ${commit}"
 				log "${name} 已切换到 ${commit}"
+			elif [ "${STRICT_PIN}" = "1" ]; then
+				die "无法按提交拉取 ${name} @ ${commit}；调试网络问题可设 STRICT_PIN=0 后再试"
 			else
 				warn "无法按提交拉取，继续使用分支 HEAD（构建仍可进行，但不可复现）"
 			fi
@@ -41,8 +45,14 @@ check_kernel_version() {
 	v="$(sed -n 's/^VERSION = //p' "${dir}/Makefile")"
 	p="$(sed -n 's/^PATCHLEVEL = //p' "${dir}/Makefile")"
 	s="$(sed -n 's/^SUBLEVEL = //p' "${dir}/Makefile")"
-	log "内核源码版本：${v}.${p}.${s}"
-	[ "${v}.${p}" = "5.15" ] || die "源码不是 5.15 内核（读到 ${v}.${p}），与目标不符"
+	log "内核源码版本：${v}.${p}.${s}（期望 ${EXPECTED_KERNEL_VERSION}）"
+	if [ "${v}.${p}.${s}" != "${EXPECTED_KERNEL_VERSION}" ]; then
+		if [ "${ALLOW_KERNEL_VERSION_MISMATCH:-0}" = "1" ]; then
+			warn "源码版本与期望不符，继续构建（ALLOW_KERNEL_VERSION_MISMATCH=1）"
+		else
+			die "源码版本 ${v}.${p}.${s} 与目标 ${EXPECTED_KERNEL_VERSION} 不符"
+		fi
+	fi
 }
 
 check_vendor_tree() {

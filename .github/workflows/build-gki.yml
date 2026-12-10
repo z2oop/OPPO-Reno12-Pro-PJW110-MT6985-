@@ -1,14 +1,15 @@
 name: Build GKI (OPPO Reno12 Pro / MT6985 / 5.15)
 
-# 目标设备：OPPO Reno12 Pro 中国版 PJW110（天玑 9200+ / MT6985，Android 13 / 5.15）
+# 目标设备：OPPO Reno12 Pro 中国版 PJW110（天玑 9200+ / MT6985，ColorOS 16 / Android 16，内核 5.15）
 # 产物：GKI Image + AnyKernel3 刷机包（保留原厂 vendor_boot / vendor_dlkm 模块）
 #
 # 说明：
 # - 源码来自 oppo-source 官方仓库（内核主体 + vendor 模块两个仓库）
-# - 默认 gki_defconfig + MTK overlay（mgk_64_k515_defconfig），这是官方 MTK GKI 的内置驱动组合
-# - 纯 gki_defconfig 会缺 MTK/OPPO 内置驱动（如 OPLUS_MTK_DRM_GKI_NOTIFY），实测卡第一屏
+# - 默认 stock 模式：直接用 `补充/boot_b` 提取的原厂 5.15.197 配置
+#   （原厂没有 CONFIG_ARCH_MEDIATEK，也没有 mgk 那套 MTK 内置项；mgk 只保留作对比）
+# - 之前 gki / gki+mgk 都卡第一屏；原厂配置证明缺 MTK 内置驱动不是主因，别再默认用 mtk
 # - 使用 AOSP Clang r450784e（与 OPPO build.config.constants 一致）
-# - 首次运行约 60-120 分钟；未在真机验证，刷机前务必备份 boot 分区
+# - 首次运行约 90-180 分钟；未在真机验证，刷机前务必备份 boot 分区
 
 on:
   workflow_dispatch:
@@ -22,26 +23,35 @@ on:
           - none
           - bakasu
       defconfig:
-        description: "内核配置：mtk=官方 gki_defconfig + mgk overlay（推荐）；gki=纯 AOSP GKI（会缺 MTK/OPPO 内置驱动，可能卡第一屏）"
+        description: "内核配置：stock=原厂 5.15.197 配置（推荐）；mtk=gki + mgk overlay（对 PJW110 原厂配置不成立）；gki=纯 AOSP"
         required: true
         type: choice
-        default: mtk
+        default: stock
         options:
+          - stock
           - mtk
           - gki
       lto:
-        description: "LTO 模式（thin 推荐；full 内存占用高，16GB runner 可能 OOM）"
+        description: "LTO 模式（默认 full，与原厂 CONFIG_LTO_CLANG_FULL=y 一致；thin 更省内存）"
         required: true
         type: choice
-        default: thin
+        default: full
         options:
-          - thin
           - full
+          - thin
+      kernel_image_format:
+        description: "内核镜像格式：raw=Image；lz4=Image.lz4（stock 构建会产出 Image.lz4）"
+        required: true
+        type: choice
+        default: raw
+        options:
+          - raw
+          - lz4
       keep_debug:
-        description: "保留 gki_defconfig 的 KASAN/KFENCE/UBSAN 调试项（日常使用请勿开启）"
+        description: "保留原厂 KASAN/KFENCE/UBSAN 调试项（stock 原厂配置默认开启；关闭可减小镜像但偏离 stock）"
         required: true
         type: boolean
-        default: false
+        default: true
       kernel_suffix:
         description: "内核本地版本后缀（可留空，例如 Reno12Pro，不要带空格）"
         required: false
@@ -75,7 +85,10 @@ env:
   VENDOR_COMMIT: e3d77f5975b1ef1e52df67730d4eb8f5c0b41c3a
   AK3_REPO: https://github.com/WildKernels/AnyKernel3.git
   AK3_BRANCH: gki-2.0
+  AK3_COMMIT: e1e9dce98430c5c6f231f7094a8c7f4ecaf50948
+  AK3_STRICT_PIN: "1"
   LTO_MODE: ${{ inputs.lto }}
+  KERNEL_IMAGE_FORMAT: ${{ inputs.kernel_image_format }}
   KSU_VARIANT: ${{ inputs.ksu }}
   DEFCONFIG_MODE: ${{ inputs.defconfig }}
   KEEP_DEBUG: ${{ inputs.keep_debug && '1' || '0' }}
@@ -86,7 +99,7 @@ jobs:
   build:
     name: build-gki-image
     runs-on: ubuntu-24.04
-    timeout-minutes: 240
+    timeout-minutes: 360
 
     steps:
       - name: 检出构建脚本
@@ -114,6 +127,16 @@ jobs:
           # 兜底工具链；AOSP Clang 下载失败时才会用到
           sudo apt-get install -y --no-install-recommends clang-14 lld-14 llvm-14 || true
 
+      - name: 增加 swap（Full LTO 链接需要）
+        run: |
+          set -euo pipefail
+          sudo fallocate -l 8G /mnt/swapfile || sudo dd if=/dev/zero of=/mnt/swapfile bs=1M count=8192
+          sudo chmod 600 /mnt/swapfile
+          sudo mkswap /mnt/swapfile
+          sudo swapon /mnt/swapfile
+          free -h
+          df -h /
+
       - name: 拉取 OPPO 源码（内核 + vendor 模块）
         run: bash scripts/fetch-source.sh
 
@@ -135,7 +158,7 @@ jobs:
       - name: 上传构建产物
         uses: actions/upload-artifact@v7
         with:
-          name: gki-mt6985-${{ github.run_number }}-${{ inputs.defconfig }}-${{ inputs.ksu }}
+          name: gki-mt6985-${{ github.run_number }}-${{ inputs.defconfig }}-${{ inputs.kernel_image_format }}-${{ inputs.ksu }}
           path: artifacts/*
           if-no-files-found: error
 

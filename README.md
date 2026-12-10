@@ -423,3 +423,40 @@ OPPO 官方构建入口是 `Android.mk` → `cd kernel && ./build/build.sh`，�
 ## 13. 免责声明
 
 刷机有风险，可能导致无法开机、数据丢失甚至硬件损坏。本工程按“现状”提供，不附带任何担保；因使用本工程造成的任何损失，由使用者自行承担。请务必先备份 `boot` 与个人数据。
+
+---
+
+## 14. 构建错误记录
+
+### 2026-12-10：`abi_symbollist.raw` whitelist file not found
+
+**现象**（stock 模式，5.15.197 config + 5.15.180 源码）：
+
+```text
+ERROR: '/work/000c/.../abi_symbollist.raw' whitelist file not found
+make[1]: *** [Makefile:1314: include/generated/autoksyms.h] Error 1
+```
+
+**原因**：stock 配置里 `CONFIG_TRIM_UNUSED_KSYMS=y`，且
+`CONFIG_UNUSED_KSYMS_WHITELIST` 是 OPPO 构建机的绝对路径；
+`make Image` 调用 `scripts/gen_autoksyms.sh` 时该文件不存在。
+
+**修复**（已写入 `scripts/build-kernel.sh`，在 `merge_config.sh` 之后、`olddefconfig` 之前）：
+
+```bash
+"${KERNEL_DIR}/scripts/config" --file "${OUT_DIR}/.config" \
+    -d TRIM_UNUSED_KSYMS \
+    --set-str UNUSED_KSYMS_WHITELIST ""
+```
+
+关闭 KSM 裁剪后内核导出全部符号，原厂 vendor 模块可用的符号只增不减，不影响加载；Image 会略大。
+
+同时：
+
+- 在 `configs/gki_release.fragment` 关闭 `CONFIG_WERROR`，避免 clang 14.0.6 与 5.15.180/5.15.197 混搭时因 warning 中断；
+- 修正 fragment 注释里出现 `CONFIG_LTO_CLANG_FULL=y` 导致的 `merge_config` 误匹配警告。
+
+**仍要注意**：
+
+- `LTO_MODE=full` + `KEEP_DEBUG=1` 在 4 核/16GB runner 上很吃内存，工作流已加 8GB swap，但仍可能 OOM；第一次可先试 `thin` + `keep_debug=false`。
+- stock 配置来自 5.15.197，源码是 5.15.180；`olddefconfig` 会丢弃 5.15.197 独有的选项，模块 CRC 通常仍兼容，但不是 100%。

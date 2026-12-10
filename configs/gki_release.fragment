@@ -6,10 +6,14 @@
 # 说明：原厂 5.15.197 配置本身开启 KASAN/KFENCE/UBSAN/PAGE_OWNER；
 # 调试项不写在这里，由 scripts/build-kernel.sh 按 KEEP_DEBUG 条件生成，
 # 否则 keep_debug=true 会被本文件的静态 `is not set` 覆盖。
-# LTO 同样由脚本按 LTO_MODE 生成；默认 Full（与原厂 CONFIG_LTO_CLANG_FULL=y 一致）。
+# LTO 同样由脚本按 LTO_MODE 生成；默认 Full（与原厂 LTO full 一致）。
 
 # 4K 页（GKI arm64 默认；与 Reno12 Pro 原厂一致）
 CONFIG_ARM64_4K_PAGES=y
+
+# 原厂 stock 配置带 WERROR=y；本地 clang 14.0.6 与源码 5.15.180/配置 5.15.197
+# 不完全匹配时，一个 warning 就会中断编译。自定义构建先关掉，优先拿到可启动 Image。
+# CONFIG_WERROR is not set
 
 # 保持与官方 GKI 一致的模块 ABI 校验相关选项（不要改）
 CONFIG_MODVERSIONS=y

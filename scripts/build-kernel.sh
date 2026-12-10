@@ -180,9 +180,24 @@ log "合并配置（base + ${DEFCONFIG_MODE} overlay + 发布 fragment）"
 	cd "${KERNEL_DIR}" || exit 1
 	scripts/kconfig/merge_config.sh -m -O "${OUT_DIR}" "${CONFIGS[@]}"
 )
+
+# stock 配置来自 OPPO 构建机，CONFIG_UNUSED_KSYMS_WHITELIST 指向
+# /work/.../abi_symbollist.raw；CI/本地没有这个文件，gen_autoksyms.sh 会直接失败。
+# 这里没有 build/abi 脚本生成它，所以关闭 KSM 裁剪（导出全部符号，vendor 模块兼容性更好）。
+"${KERNEL_DIR}/scripts/config" --file "${OUT_DIR}/.config" \
+	-d TRIM_UNUSED_KSYMS \
+	--set-str UNUSED_KSYMS_WHITELIST "" ||
+	die "清理 CONFIG_TRIM_UNUSED_KSYMS / UNUSED_KSYMS_WHITELIST 失败"
+
 make "${MAKE_ARGS[@]}" olddefconfig
 
 log "关键配置检查"
+if grep -q '^CONFIG_TRIM_UNUSED_KSYMS=y' "${OUT_DIR}/.config"; then
+	die "CONFIG_TRIM_UNUSED_KSYMS 仍为 y，autoksyms 会再次失败"
+fi
+if grep -q '^CONFIG_UNUSED_KSYMS_WHITELIST=' "${OUT_DIR}/.config"; then
+	warn "CONFIG_UNUSED_KSYMS_WHITELIST 仍存在（TRIM 已关闭，通常不会再生效）"
+fi
 for opt in CONFIG_ARM64_4K_PAGES CONFIG_MODVERSIONS CONFIG_CFI_CLANG; do
 	grep -q "^${opt}=y" "${OUT_DIR}/.config" || warn "期望 ${opt}=y，但 .config 中未生效"
 done
